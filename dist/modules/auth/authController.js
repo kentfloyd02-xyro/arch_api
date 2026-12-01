@@ -185,6 +185,20 @@ export async function getCustomers(req, res, next) {
         next(err);
     }
 }
+export async function deleteCustomer(req, res, next) {
+    try {
+        const identifier = req.params.id;
+        const result = await authService.deleteCustomer(identifier, req.user?.id);
+        res.json({
+            success: true,
+            data: result,
+            message: result.message
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+}
 export async function logout(req, res) {
     res.clearCookie('archon_token', {
         domain: env.COOKIE_DOMAIN === 'localhost' ? undefined : env.COOKIE_DOMAIN

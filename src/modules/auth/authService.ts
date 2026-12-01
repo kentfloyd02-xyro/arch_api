@@ -488,3 +488,57 @@ export async function getCustomers() {
     globalRole: row.global_role
   }));
 }
+
+export async function deleteCustomer(identifier: string, actorUserId?: string) {
+  const cleanId = decodeURIComponent(String(identifier || '')).trim();
+  if (!cleanId) {
+    throw { statusCode: 400, code: 'INVALID_USER_ID', message: 'User identifier is required.' };
+  }
+
+  const userRes = await query(
+    `SELECT id, email, full_name, global_role
+     FROM auth_core.users
+     WHERE id::text = $1 OR LOWER(email) = LOWER($1)
+     LIMIT 1`,
+    [cleanId]
+  );
+
+  if (userRes.rows.length === 0) {
+    throw { statusCode: 404, code: 'USER_NOT_FOUND', message: 'User account not found.' };
+  }
+
+  const target = userRes.rows[0];
+
+  if (actorUserId && target.id === actorUserId) {
+    throw { statusCode: 400, code: 'CANNOT_DELETE_SELF', message: 'You cannot delete your own active admin account.' };
+  }
+
+  if (['superadmin', 'admin'].includes(String(target.global_role || '').toLowerCase())) {
+    throw { statusCode: 403, code: 'FORBIDDEN_TARGET', message: 'Administrator accounts cannot be deleted from Manage Users.' };
+  }
+
+  // Delete active sessions first, then delete the user record (other FKs use ON DELETE SET NULL)
+  await query('DELETE FROM auth_core.sessions WHERE user_id = $1', [target.id]);
+  await query('DELETE FROM auth_core.users WHERE id = $1', [target.id]);
+
+  // Record audit entry under the performing admin
+  try {
+    await query(
+      `INSERT INTO auth_core.audit_logs (user_id, module, action, resource_id, details)
+       VALUES ($1, 'users', 'USER_DELETED', $2, $3)`,
+      [
+        actorUserId || null,
+        target.id,
+        JSON.stringify({ deletedEmail: target.email, deletedName: target.full_name, role: target.global_role })
+      ]
+    );
+  } catch (err) {
+    console.warn('[Audit Log Warning - deleteCustomer]:', err);
+  }
+
+  return {
+    deletedId: target.id,
+    deletedEmail: target.email,
+    message: `User account "${target.full_name}" (${target.email}) has been deleted.`
+  };
+}
